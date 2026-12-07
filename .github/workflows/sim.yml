@@ -2,9 +2,18 @@ name: BTC/JPY Paper Trading Simulator
 
 on:
   schedule:
-    # Run every 15 minutes (UTC). Change to '*/30 * * * *' or '0 * * * *' if desired.
+    # Run every 15 minutes; each run watches price every 30s for 13 min while trading
     - cron: '*/15 * * * *'
   workflow_dispatch:
+    inputs:
+      duration_minutes:
+        description: 'Watch duration in minutes (default: 13)'
+        required: false
+        default: '13'
+      watch_interval:
+        description: 'Price watch interval in seconds (default: 30)'
+        required: false
+        default: '30'
 
 permissions:
   contents: write
@@ -16,7 +25,7 @@ concurrency:
 jobs:
   simulate:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -33,19 +42,26 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run one simulation cycle
+      - name: Watch price and trade
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python simulator.py --once
+          DURATION_MIN: ${{ github.event.inputs.duration_minutes || '13' }}
+          WATCH_SEC: ${{ github.event.inputs.watch_interval || '30' }}
+        run: |
+          python simulator.py --watch \
+            --watch-interval "$WATCH_SEC" \
+            --interval 900 \
+            --trigger-pct 0.5 \
+            --duration-minutes "$DURATION_MIN"
 
-      - name: Commit and push updated state & trade log
+      - name: Commit and push updated state & logs
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state.json trades.csv
+          git add state.json trades.csv price_log.csv 2>/dev/null || true
           if git diff --cached --quiet; then
             echo "No state changes to commit."
           else
-            git commit -m "chore: update sim state ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git commit -m "chore: update watch & trade logs ($(date -u +'%Y-%m-%d %H:%M UTC'))"
             git push
           fi

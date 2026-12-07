@@ -15,6 +15,8 @@ load_dotenv(BASE_DIR / ".env")
 # Simulation parameters
 INITIAL_BALANCE_JPY: float = float(os.getenv("INITIAL_BALANCE_JPY", "10000"))
 POLL_INTERVAL_SECONDS: int = int(os.getenv("POLL_INTERVAL_SECONDS", "900"))
+WATCH_INTERVAL_SECONDS: int = int(os.getenv("WATCH_INTERVAL_SECONDS", "30"))
+PRICE_TRIGGER_PCT: float = float(os.getenv("PRICE_TRIGGER_PCT", "0.5"))
 FEE_RATE: float = float(os.getenv("FEE_RATE", "0.001"))  # 0.1%
 MIN_TRADE_JPY: float = float(os.getenv("MIN_TRADE_JPY", "100"))
 DEFAULT_RUN_HOURS: float = float(os.getenv("DEFAULT_RUN_HOURS", "24"))
@@ -32,4 +34,5 @@ GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 # Persistence paths
 STATE_FILE: Path = BASE_DIR / "state.json"
 TRADES_CSV_FILE: Path = BASE_DIR / "trades.csv"
+PRICE_LOG_CSV_FILE: Path = BASE_DIR / "price_log.csv"
 LOG_FILE: Path = BASE_DIR / "simulator.log"

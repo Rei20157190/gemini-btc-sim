@@ -27,6 +27,10 @@ class TradeDecision(BaseModel):
         default=None,
         description="Optional suggested stop-loss price in JPY.",
     )
+    take_profit_jpy: Optional[float] = Field(
+        default=None,
+        description="Optional suggested take-profit price in JPY.",
+    )
     reason: str = Field(
         description="Concise explanation for the decision (in Japanese, <= 120 chars)."
     )
@@ -67,6 +71,7 @@ def apply_safety_guards(
                 action="HOLD",
                 confidence=decision.confidence,
                 stop_loss_jpy=decision.stop_loss_jpy,
+                take_profit_jpy=decision.take_profit_jpy,
                 reason=f"[安全フォールバック: 現金残高不足({cash_jpy:.1f}円)] {decision.reason}",
             ),
             requested,
@@ -78,6 +83,7 @@ def apply_safety_guards(
                 action="HOLD",
                 confidence=decision.confidence,
                 stop_loss_jpy=decision.stop_loss_jpy,
+                take_profit_jpy=decision.take_profit_jpy,
                 reason=f"[安全フォールバック: BTC保有量0] {decision.reason}",
             ),
             requested,
@@ -105,6 +111,7 @@ def _build_prompt(market_snapshot: dict[str, Any], portfolio_state: dict[str, An
             "total_equity_jpy": round(total_equity, 2),
             "unrealized_pnl_pct": unrealized_pnl_pct,
             "last_stop_loss_jpy": portfolio_state.get("last_stop_loss_jpy"),
+            "last_take_profit_jpy": portfolio_state.get("last_take_profit_jpy"),
         },
         "market": market_snapshot,
     }
@@ -181,6 +188,7 @@ def decide_trade_mock(
     action: Literal["BUY", "SELL", "HOLD"] = "HOLD"
     confidence = 0.5
     stop_loss: Optional[float] = None
+    take_profit: Optional[float] = None
     reason = "モック判定: 明確なシグナルなしのため様子見"
 
     if sma_5 is not None and sma_20 is not None and rsi_14 is not None:
@@ -188,6 +196,7 @@ def decide_trade_mock(
             action = "BUY"
             confidence = 0.65
             stop_loss = round(last_price * 0.98, 0)
+            take_profit = round(last_price * 1.03, 0)
             reason = f"モック判定: SMA5({sma_5:.0f})>SMA20({sma_20:.0f})・RSI({rsi_14:.1f})のため買い"
         elif sma_5 < sma_20 and rsi_14 > 35:
             action = "SELL"
@@ -198,6 +207,7 @@ def decide_trade_mock(
         action=action,
         confidence=confidence,
         stop_loss_jpy=stop_loss,
+        take_profit_jpy=take_profit,
         reason=reason,
     )
     return apply_safety_guards(

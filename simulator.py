@@ -1,4 +1,4 @@
-"""24-hour BTC/JPY paper trading simulator using bitbank public API and Gemini API."""
+"""24-hour BTC/JPY paper trading simulator with real-time price watching & Gemini AI trading."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from typing import Any
 
 import config
 from ai_decider import TradeDecision, decide_trade, decide_trade_mock
-from market_data import fetch_market_snapshot
+from market_data import fetch_market_snapshot, fetch_ticker
 
 JST = timezone(timedelta(hours=9))
 
@@ -30,7 +30,17 @@ CSV_HEADERS = [
     "total_equity_jpy",
     "confidence",
     "stop_loss_jpy",
+    "take_profit_jpy",
     "reason",
+]
+
+PRICE_LOG_HEADERS = [
+    "timestamp",
+    "price_jpy",
+    "cash_jpy",
+    "btc_amount",
+    "total_equity_jpy",
+    "event",
 ]
 
 
@@ -59,6 +69,7 @@ def default_state() -> dict[str, Any]:
         "btc_amount": 0.0,
         "avg_entry_price_jpy": 0.0,
         "last_stop_loss_jpy": None,
+        "last_take_profit_jpy": None,
         "updated_at": datetime.now(JST).isoformat(),
     }
 
@@ -97,6 +108,29 @@ def append_trade_log(row: dict[str, Any], csv_file: Path = config.TRADES_CSV_FIL
         writer.writerow(row)
 
 
+def append_price_log(
+    price_jpy: float,
+    state: dict[str, Any],
+    event: str = "WATCH",
+    csv_file: Path = config.PRICE_LOG_CSV_FILE,
+) -> None:
+    file_exists = csv_file.exists() and csv_file.stat().st_size > 0
+    total_equity = float(state["cash_jpy"]) + float(state["btc_amount"]) * price_jpy
+    row = {
+        "timestamp": datetime.now(JST).isoformat(),
+        "price_jpy": round(price_jpy, 2),
+        "cash_jpy": round(float(state["cash_jpy"]), 2),
+        "btc_amount": round(float(state["btc_amount"]), 8),
+        "total_equity_jpy": round(total_equity, 2),
+        "event": event,
+    }
+    with csv_file.open("a", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=PRICE_LOG_HEADERS)
+        if not file_exists:
+            writer.writeheader()
+        writer.writerow(row)
+
+
 def execute_decision(
     state: dict[str, Any],
     decision: TradeDecision,
@@ -126,6 +160,7 @@ def execute_decision(
         btc_amount = new_btc_amount
         cash_jpy = 0.0
         state["last_stop_loss_jpy"] = decision.stop_loss_jpy
+        state["last_take_profit_jpy"] = decision.take_profit_jpy
 
     elif executed_action == "SELL" and btc_amount > 1e-10 and price_jpy > 0:
         btc_qty = btc_amount
@@ -137,11 +172,15 @@ def execute_decision(
         btc_amount = 0.0
         avg_entry = 0.0
         state["last_stop_loss_jpy"] = None
+        state["last_take_profit_jpy"] = None
 
     else:
         executed_action = "HOLD"
-        if btc_amount > 1e-10 and decision.stop_loss_jpy is not None:
-            state["last_stop_loss_jpy"] = decision.stop_loss_jpy
+        if btc_amount > 1e-10:
+            if decision.stop_loss_jpy is not None:
+                state["last_stop_loss_jpy"] = decision.stop_loss_jpy
+            if decision.take_profit_jpy is not None:
+                state["last_take_profit_jpy"] = decision.take_profit_jpy
 
     # Enforce strict non-negative invariants
     state["cash_jpy"] = round(max(0.0, cash_jpy), 4)
@@ -162,11 +201,71 @@ def execute_decision(
         "total_equity_jpy": round(total_equity_jpy, 2),
         "confidence": round(decision.confidence, 3),
         "stop_loss_jpy": "" if decision.stop_loss_jpy is None else round(decision.stop_loss_jpy, 2),
+        "take_profit_jpy": "" if decision.take_profit_jpy is None else round(decision.take_profit_jpy, 2),
         "reason": decision.reason,
     }
 
 
-def run_cycle(logger: logging.Logger, mock_ai: bool = False) -> dict[str, Any]:
+def check_stop_or_take_profit(
+    state: dict[str, Any],
+    price_jpy: float,
+    logger: logging.Logger,
+) -> dict[str, Any] | None:
+    """Immediately execute SELL if real-time price hits stop-loss or take-profit."""
+    btc_amount = float(state.get("btc_amount", 0.0))
+    if btc_amount <= 1e-10:
+        return None
+
+    stop_loss = state.get("last_stop_loss_jpy")
+    take_profit = state.get("last_take_profit_jpy")
+
+    trigger_reason: str | None = None
+    event_tag = "WATCH"
+    if stop_loss is not None and price_jpy <= float(stop_loss):
+        trigger_reason = f"[自動損切り] 現在値({price_jpy:.0f}円) <= 損切りライン({float(stop_loss):.0f}円)"
+        event_tag = "AUTO_STOP_LOSS"
+    elif take_profit is not None and price_jpy >= float(take_profit):
+        trigger_reason = f"[自動利確] 現在値({price_jpy:.0f}円) >= 利確ライン({float(take_profit):.0f}円)"
+        event_tag = "AUTO_TAKE_PROFIT"
+
+    if trigger_reason is None:
+        return None
+
+    decision = TradeDecision(
+        action="SELL",
+        confidence=1.0,
+        stop_loss_jpy=None,
+        take_profit_jpy=None,
+        reason=trigger_reason,
+    )
+    log_row = execute_decision(
+        state=state,
+        decision=decision,
+        requested_action="SELL",
+        price_jpy=price_jpy,
+        fee_rate=config.FEE_RATE,
+    )
+    save_state(state)
+    append_trade_log(log_row)
+    append_price_log(price_jpy, state, event=event_tag)
+
+    logger.info(
+        "%s executed | price=%.0f JPY | cash=%.2f JPY btc=%.8f equity=%.2f JPY | %s",
+        event_tag,
+        price_jpy,
+        log_row["cash_jpy"],
+        log_row["btc_amount"],
+        log_row["total_equity_jpy"],
+        trigger_reason,
+    )
+    return log_row
+
+
+def run_cycle(
+    logger: logging.Logger,
+    mock_ai: bool = False,
+    trigger_note: str = "SCHEDULED",
+) -> dict[str, Any]:
     """Run one complete cycle: fetch data -> AI decision -> virtual execution -> persist."""
     state = load_state()
     snapshot = fetch_market_snapshot(pair=config.PAIR, candle_type=config.CANDLE_TYPE)
@@ -187,10 +286,12 @@ def run_cycle(logger: logging.Logger, mock_ai: bool = False) -> dict[str, Any]:
 
     save_state(state)
     append_trade_log(log_row)
+    append_price_log(price_jpy, state, event=f"AI_{log_row['action']}_{trigger_note}")
 
     logger.info(
-        "Cycle done | pair=%s price=%.0f JPY | action=%s (req=%s, conf=%.2f) | "
+        "Cycle done (%s) | pair=%s price=%.0f JPY | action=%s (req=%s, conf=%.2f) | "
         "cash=%.2f JPY btc=%.8f equity=%.2f JPY | reason=%s",
+        trigger_note,
         config.PAIR,
         price_jpy,
         log_row["action"],
@@ -204,6 +305,101 @@ def run_cycle(logger: logging.Logger, mock_ai: bool = False) -> dict[str, Any]:
     return log_row
 
 
+def run_watch_loop(
+    logger: logging.Logger,
+    watch_interval: int,
+    ai_interval: int,
+    max_seconds: float | None,
+    trigger_pct: float,
+    mock_ai: bool = False,
+) -> None:
+    """Watch BTC/JPY price frequently while executing auto SL/TP and AI trades."""
+    start_monotonic = time.monotonic()
+    last_ai_monotonic = -1e9
+    last_ai_price: float | None = None
+
+    logger.info(
+        "Starting watch-and-trade mode | pair=%s watch=%ds ai_interval=%ds trigger_pct=%.2f%% max_sec=%s mock_ai=%s",
+        config.PAIR,
+        watch_interval,
+        ai_interval,
+        trigger_pct,
+        f"{max_seconds:.0f}" if max_seconds is not None else "infinite",
+        mock_ai,
+    )
+
+    try:
+        while True:
+            tick_start = time.monotonic()
+            try:
+                now_mono = time.monotonic()
+                time_for_ai = (now_mono - last_ai_monotonic) >= ai_interval
+
+                if time_for_ai or last_ai_price is None:
+                    row = run_cycle(logger, mock_ai=mock_ai, trigger_note="PERIODIC")
+                    last_ai_monotonic = time.monotonic()
+                    last_ai_price = float(row["price_jpy"])
+                else:
+                    ticker = fetch_ticker(pair=config.PAIR)
+                    price_jpy = float(ticker["last"])
+                    state = load_state()
+
+                    # 1) Immediate stop-loss / take-profit execution
+                    auto_row = check_stop_or_take_profit(state, price_jpy, logger)
+                    if auto_row is not None:
+                        last_ai_price = price_jpy
+                    else:
+                        move_pct = (
+                            ((price_jpy - last_ai_price) / last_ai_price) * 100.0
+                            if last_ai_price > 0
+                            else 0.0
+                        )
+                        # 2) Sudden price move trigger -> wake up Gemini immediately
+                        if abs(move_pct) >= trigger_pct:
+                            logger.info(
+                                "Price alert! move=%+.2f%% (threshold %.2f%%) -> triggering AI decision...",
+                                move_pct,
+                                trigger_pct,
+                            )
+                            row = run_cycle(
+                                logger,
+                                mock_ai=mock_ai,
+                                trigger_note=f"ALERT_{move_pct:+.2f}PCT",
+                            )
+                            last_ai_monotonic = time.monotonic()
+                            last_ai_price = float(row["price_jpy"])
+                        else:
+                            append_price_log(price_jpy, state, event="WATCH")
+                            equity = float(state["cash_jpy"]) + float(state["btc_amount"]) * price_jpy
+                            logger.info(
+                                "Watch | price=%.0f JPY (diff=%+.2f%%) | cash=%.2f btc=%.8f equity=%.2f JPY",
+                                price_jpy,
+                                move_pct,
+                                float(state["cash_jpy"]),
+                                float(state["btc_amount"]),
+                                equity,
+                            )
+            except Exception as exc:
+                logger.exception("Watch tick error caught (loop will continue): %s", exc)
+
+            elapsed_total = time.monotonic() - start_monotonic
+            if max_seconds is not None and elapsed_total >= max_seconds:
+                logger.info("Watch duration reached (%.1fs). Stopping cleanly.", elapsed_total)
+                break
+
+            tick_elapsed = time.monotonic() - tick_start
+            sleep_seconds = max(1.0, watch_interval - tick_elapsed)
+            if max_seconds is not None:
+                remaining = max_seconds - elapsed_total
+                if remaining <= 0:
+                    break
+                sleep_seconds = min(sleep_seconds, remaining)
+
+            time.sleep(sleep_seconds)
+    except KeyboardInterrupt:
+        logger.info("Watch loop interrupted by user (KeyboardInterrupt). State saved safely.")
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="bitbank + Gemini API 24-hour BTC/JPY paper trading simulator"
@@ -214,16 +410,39 @@ def parse_args() -> argparse.Namespace:
         help="Run a single simulation cycle and exit.",
     )
     parser.add_argument(
+        "--watch",
+        action="store_true",
+        help="Continuously watch price (auto SL/TP + sudden move AI trigger) while trading.",
+    )
+    parser.add_argument(
+        "--watch-interval",
+        type=int,
+        default=config.WATCH_INTERVAL_SECONDS,
+        help=f"Price watch interval in seconds in --watch mode (default: {config.WATCH_INTERVAL_SECONDS}).",
+    )
+    parser.add_argument(
+        "--trigger-pct",
+        type=float,
+        default=config.PRICE_TRIGGER_PCT,
+        help=f"Price move %% threshold to trigger Gemini early in --watch mode (default: {config.PRICE_TRIGGER_PCT}).",
+    )
+    parser.add_argument(
         "--interval",
         type=int,
         default=config.POLL_INTERVAL_SECONDS,
-        help=f"Polling interval in seconds (default: {config.POLL_INTERVAL_SECONDS}).",
+        help=f"AI decision polling interval in seconds (default: {config.POLL_INTERVAL_SECONDS}).",
     )
     parser.add_argument(
         "--duration-hours",
         type=float,
         default=config.DEFAULT_RUN_HOURS,
         help=f"Total run duration in hours; 0 for infinite (default: {config.DEFAULT_RUN_HOURS}).",
+    )
+    parser.add_argument(
+        "--duration-minutes",
+        type=float,
+        default=None,
+        help="Optional run duration in minutes (overrides --duration-hours; useful for CI/Actions).",
     )
     parser.add_argument(
         "--mock-ai",
@@ -240,19 +459,34 @@ def main() -> int:
     if args.once:
         logger.info("Starting single-cycle test (--once, mock_ai=%s)...", args.mock_ai)
         try:
-            run_cycle(logger, mock_ai=args.mock_ai)
+            run_cycle(logger, mock_ai=args.mock_ai, trigger_note="ONCE")
             return 0
         except Exception as exc:
             logger.exception("Single cycle failed: %s", exc)
             return 1
 
+    if args.duration_minutes is not None:
+        max_seconds: float | None = args.duration_minutes * 60.0 if args.duration_minutes > 0 else None
+    else:
+        max_seconds = args.duration_hours * 3600.0 if args.duration_hours > 0 else None
+
+    if args.watch:
+        run_watch_loop(
+            logger=logger,
+            watch_interval=args.watch_interval,
+            ai_interval=args.interval,
+            max_seconds=max_seconds,
+            trigger_pct=args.trigger_pct,
+            mock_ai=args.mock_ai,
+        )
+        return 0
+
     start_monotonic = time.monotonic()
-    max_seconds = args.duration_hours * 3600.0 if args.duration_hours > 0 else None
     logger.info(
-        "Starting continuous simulation | pair=%s interval=%ds duration_hours=%s mock_ai=%s",
+        "Starting continuous simulation | pair=%s interval=%ds max_sec=%s mock_ai=%s",
         config.PAIR,
         args.interval,
-        args.duration_hours if args.duration_hours > 0 else "infinite",
+        f"{max_seconds:.0f}" if max_seconds is not None else "infinite",
         args.mock_ai,
     )
 
@@ -260,13 +494,13 @@ def main() -> int:
         while True:
             cycle_start = time.monotonic()
             try:
-                run_cycle(logger, mock_ai=args.mock_ai)
+                run_cycle(logger, mock_ai=args.mock_ai, trigger_note="LOOP")
             except Exception as exc:
                 logger.exception("Cycle error caught (loop will continue): %s", exc)
 
             elapsed_total = time.monotonic() - start_monotonic
             if max_seconds is not None and elapsed_total >= max_seconds:
-                logger.info("Target duration (%.2f hours) reached. Stopping simulator.", args.duration_hours)
+                logger.info("Target duration reached. Stopping simulator.")
                 break
 
             cycle_elapsed = time.monotonic() - cycle_start

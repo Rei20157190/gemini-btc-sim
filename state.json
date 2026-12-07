@@ -3,5 +3,6 @@
   "btc_amount": 0.0,
   "avg_entry_price_jpy": 0.0,
   "last_stop_loss_jpy": null,
-  "updated_at": "2026-12-08T05:28:31.368521+09:00"
+  "last_take_profit_jpy": null,
+  "updated_at": "2026-12-08T05:50:16.514871+09:00"
 }
