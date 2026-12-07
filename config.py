@@ -1,0 +1,35 @@
+"""Configuration settings for the bitbank + Gemini crypto trading simulator."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent
+
+# Load .env from project root if present (does not overwrite existing OS env vars)
+load_dotenv(BASE_DIR / ".env")
+
+# Simulation parameters
+INITIAL_BALANCE_JPY: float = float(os.getenv("INITIAL_BALANCE_JPY", "10000"))
+POLL_INTERVAL_SECONDS: int = int(os.getenv("POLL_INTERVAL_SECONDS", "900"))
+FEE_RATE: float = float(os.getenv("FEE_RATE", "0.001"))  # 0.1%
+MIN_TRADE_JPY: float = float(os.getenv("MIN_TRADE_JPY", "100"))
+DEFAULT_RUN_HOURS: float = float(os.getenv("DEFAULT_RUN_HOURS", "24"))
+
+# bitbank public API settings
+BITBANK_BASE_URL: str = "https://public.bitbank.cc"
+PAIR: str = os.getenv("TRADING_PAIR", "btc_jpy")
+CANDLE_TYPE: str = os.getenv("CANDLE_TYPE", "15min")
+HTTP_TIMEOUT_SECONDS: int = int(os.getenv("HTTP_TIMEOUT_SECONDS", "15"))
+
+# Gemini API settings (never hardcode API keys)
+GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+
+# Persistence paths
+STATE_FILE: Path = BASE_DIR / "state.json"
+TRADES_CSV_FILE: Path = BASE_DIR / "trades.csv"
+LOG_FILE: Path = BASE_DIR / "simulator.log"

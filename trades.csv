@@ -1,0 +1,2 @@
+timestamp,action,requested_action,price_jpy,btc_qty,fee_jpy,cash_jpy,btc_amount,total_equity_jpy,confidence,stop_loss_jpy,reason
+2026-12-08T05:28:31.368507+09:00,HOLD,HOLD,7647394.0,0.0,0.0,10000.0,0.0,10000.0,0.6,,RSIは中立圏であり、SMA5とSMA20が接近して明確なトレンドが出ていないため様子見。
