@@ -1,9 +1,7 @@
 name: BTC/JPY Paper Trading Simulator
 
 on:
-  schedule:
-    # Run every 15 minutes; each run watches price every 15s for 13 min and runs Gemini every 5 min
-    - cron: '*/15 * * * *'
+  # Triggered every 15 minutes externally via cron-job.org (workflow_dispatch)
   workflow_dispatch:
     inputs:
       duration_minutes:
