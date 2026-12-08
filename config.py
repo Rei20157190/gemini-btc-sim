@@ -13,7 +13,7 @@ BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
 # Simulation parameters
-INITIAL_BALANCE_JPY: float = float(os.getenv("INITIAL_BALANCE_JPY", "10000"))
+INITIAL_BALANCE_JPY: float = float(os.getenv("INITIAL_BALANCE_JPY", "50000"))
 POLL_INTERVAL_SECONDS: int = int(os.getenv("POLL_INTERVAL_SECONDS", "300"))
 WATCH_INTERVAL_SECONDS: int = int(os.getenv("WATCH_INTERVAL_SECONDS", "15"))
 PRICE_TRIGGER_PCT: float = float(os.getenv("PRICE_TRIGGER_PCT", "0.3"))

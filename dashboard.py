@@ -226,7 +226,7 @@ def build_dashboard_markdown(
         "| 項目 | 値 |",
         "| :--- | ---: |",
         f"| **総評価額（現在）** | **{latest_equity:,.2f} 円** |",
-        f"| **損益（初期 10,000 円比）** | {pnl_icon} **{pnl_jpy:+,.2f} 円（{pnl_pct:+.2f}%）** |",
+        f"| **損益（初期 {config.INITIAL_BALANCE_JPY:,.0f} 円比）** | {pnl_icon} **{pnl_jpy:+,.2f} 円（{pnl_pct:+.2f}%）** |",
         f"| **最新 BTC/JPY 価格** | {latest_price:,.0f} 円 |" if latest_price > 0 else "| **最新 BTC/JPY 価格** | - |",
         f"| **現金残高（JPY）** | {cash:,.2f} 円 |",
         f"| **BTC 保有量** | {btc:.8f} BTC |",
