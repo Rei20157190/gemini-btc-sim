@@ -113,9 +113,11 @@ def append_price_log(
     state: dict[str, Any],
     event: str = "WATCH",
     csv_file: Path = config.PRICE_LOG_CSV_FILE,
+    bid_price_jpy: float | None = None,
 ) -> None:
     file_exists = csv_file.exists() and csv_file.stat().st_size > 0
-    total_equity = float(state["cash_jpy"]) + float(state["btc_amount"]) * price_jpy
+    valuation_price = bid_price_jpy if bid_price_jpy is not None else price_jpy
+    total_equity = float(state["cash_jpy"]) + float(state["btc_amount"]) * valuation_price
     row = {
         "timestamp": datetime.now(JST).isoformat(),
         "price_jpy": round(price_jpy, 2),
@@ -137,21 +139,29 @@ def execute_decision(
     requested_action: str,
     price_jpy: float,
     fee_rate: float = config.FEE_RATE,
+    ask_price_jpy: float | None = None,
+    bid_price_jpy: float | None = None,
+    slippage_rate: float = config.SLIPPAGE_RATE,
 ) -> dict[str, Any]:
-    """Execute BUY / SELL / HOLD in spot simulation without negative balances."""
+    """Execute BUY / SELL / HOLD with realistic bitbank bid/ask spread, slippage, and Taker fee."""
     cash_jpy = max(0.0, float(state["cash_jpy"]))
     btc_amount = max(0.0, float(state["btc_amount"]))
     avg_entry = max(0.0, float(state["avg_entry_price_jpy"]))
 
+    ask_px = ask_price_jpy if (ask_price_jpy is not None and ask_price_jpy > 0) else price_jpy
+    bid_px = bid_price_jpy if (bid_price_jpy is not None and bid_price_jpy > 0) else price_jpy
+
     executed_action = decision.action
+    exec_price = price_jpy
     btc_qty = 0.0
     fee_jpy = 0.0
 
-    if executed_action == "BUY" and cash_jpy >= config.MIN_TRADE_JPY and price_jpy > 0:
+    if executed_action == "BUY" and cash_jpy >= config.MIN_TRADE_JPY and ask_px > 0:
+        exec_price = ask_px * (1.0 + slippage_rate)
         spend_jpy = cash_jpy
         fee_jpy = spend_jpy * fee_rate
         net_jpy = max(0.0, spend_jpy - fee_jpy)
-        btc_qty = net_jpy / price_jpy
+        btc_qty = net_jpy / exec_price
 
         total_cost = btc_amount * avg_entry + spend_jpy
         new_btc_amount = btc_amount + btc_qty
@@ -162,9 +172,10 @@ def execute_decision(
         state["last_stop_loss_jpy"] = decision.stop_loss_jpy
         state["last_take_profit_jpy"] = decision.take_profit_jpy
 
-    elif executed_action == "SELL" and btc_amount > 1e-10 and price_jpy > 0:
+    elif executed_action == "SELL" and btc_amount > 1e-10 and bid_px > 0:
+        exec_price = bid_px * (1.0 - slippage_rate)
         btc_qty = btc_amount
-        gross_jpy = btc_qty * price_jpy
+        gross_jpy = btc_qty * exec_price
         fee_jpy = gross_jpy * fee_rate
         net_jpy = max(0.0, gross_jpy - fee_jpy)
 
@@ -187,13 +198,14 @@ def execute_decision(
     state["btc_amount"] = round(max(0.0, btc_amount), 8)
     state["avg_entry_price_jpy"] = round(max(0.0, avg_entry), 2)
 
-    total_equity_jpy = state["cash_jpy"] + state["btc_amount"] * price_jpy
+    # Mark-to-market liquidation equity evaluated at current bid price
+    total_equity_jpy = state["cash_jpy"] + state["btc_amount"] * bid_px
 
     return {
         "timestamp": datetime.now(JST).isoformat(),
         "action": executed_action,
         "requested_action": requested_action,
-        "price_jpy": round(price_jpy, 2),
+        "price_jpy": round(exec_price, 2),
         "btc_qty": round(btc_qty, 8),
         "fee_jpy": round(fee_jpy, 4),
         "cash_jpy": round(state["cash_jpy"], 2),
@@ -210,22 +222,24 @@ def check_stop_or_take_profit(
     state: dict[str, Any],
     price_jpy: float,
     logger: logging.Logger,
+    bid_price_jpy: float | None = None,
 ) -> dict[str, Any] | None:
-    """Immediately execute SELL if real-time price hits stop-loss or take-profit."""
+    """Immediately execute SELL if real-time bid price hits stop-loss or take-profit."""
     btc_amount = float(state.get("btc_amount", 0.0))
     if btc_amount <= 1e-10:
         return None
 
+    bid_px = bid_price_jpy if (bid_price_jpy is not None and bid_price_jpy > 0) else price_jpy
     stop_loss = state.get("last_stop_loss_jpy")
     take_profit = state.get("last_take_profit_jpy")
 
     trigger_reason: str | None = None
     event_tag = "WATCH"
-    if stop_loss is not None and price_jpy <= float(stop_loss):
-        trigger_reason = f"[自動損切り] 現在値({price_jpy:.0f}円) <= 損切りライン({float(stop_loss):.0f}円)"
+    if stop_loss is not None and bid_px <= float(stop_loss):
+        trigger_reason = f"[自動損切り] 売気配({bid_px:.0f}円) <= 損切りライン({float(stop_loss):.0f}円)"
         event_tag = "AUTO_STOP_LOSS"
-    elif take_profit is not None and price_jpy >= float(take_profit):
-        trigger_reason = f"[自動利確] 現在値({price_jpy:.0f}円) >= 利確ライン({float(take_profit):.0f}円)"
+    elif take_profit is not None and bid_px >= float(take_profit):
+        trigger_reason = f"[自動利確] 売気配({bid_px:.0f}円) >= 利確ライン({float(take_profit):.0f}円)"
         event_tag = "AUTO_TAKE_PROFIT"
 
     if trigger_reason is None:
@@ -244,10 +258,12 @@ def check_stop_or_take_profit(
         requested_action="SELL",
         price_jpy=price_jpy,
         fee_rate=config.FEE_RATE,
+        bid_price_jpy=bid_px,
+        slippage_rate=config.SLIPPAGE_RATE,
     )
     save_state(state)
     append_trade_log(log_row)
-    append_price_log(price_jpy, state, event=event_tag)
+    append_price_log(price_jpy, state, event=event_tag, bid_price_jpy=bid_px)
 
     logger.info(
         "%s executed | price=%.0f JPY | cash=%.2f JPY btc=%.8f equity=%.2f JPY | %s",
@@ -269,7 +285,10 @@ def run_cycle(
     """Run one complete cycle: fetch data -> AI decision -> virtual execution -> persist."""
     state = load_state()
     snapshot = fetch_market_snapshot(pair=config.PAIR, candle_type=config.CANDLE_TYPE)
-    price_jpy = float(snapshot["ticker"]["last"])
+    ticker = snapshot["ticker"]
+    price_jpy = float(ticker["last"])
+    ask_price_jpy = float(ticker["sell"])
+    bid_price_jpy = float(ticker["buy"])
 
     if mock_ai:
         decision, requested_action = decide_trade_mock(snapshot, state)
@@ -282,11 +301,14 @@ def run_cycle(
         requested_action=requested_action,
         price_jpy=price_jpy,
         fee_rate=config.FEE_RATE,
+        ask_price_jpy=ask_price_jpy,
+        bid_price_jpy=bid_price_jpy,
+        slippage_rate=config.SLIPPAGE_RATE,
     )
 
     save_state(state)
     append_trade_log(log_row)
-    append_price_log(price_jpy, state, event=f"AI_{log_row['action']}_{trigger_note}")
+    append_price_log(price_jpy, state, event=f"AI_{log_row['action']}_{trigger_note}", bid_price_jpy=bid_price_jpy)
 
     logger.info(
         "Cycle done (%s) | pair=%s price=%.0f JPY | action=%s (req=%s, conf=%.2f) | "
@@ -342,10 +364,11 @@ def run_watch_loop(
                 else:
                     ticker = fetch_ticker(pair=config.PAIR)
                     price_jpy = float(ticker["last"])
+                    bid_price_jpy = float(ticker["buy"])
                     state = load_state()
 
-                    # 1) Immediate stop-loss / take-profit execution
-                    auto_row = check_stop_or_take_profit(state, price_jpy, logger)
+                    # 1) Immediate stop-loss / take-profit execution (using real bid price)
+                    auto_row = check_stop_or_take_profit(state, price_jpy, logger, bid_price_jpy=bid_price_jpy)
                     if auto_row is not None:
                         last_ai_price = price_jpy
                     else:
@@ -369,11 +392,12 @@ def run_watch_loop(
                             last_ai_monotonic = time.monotonic()
                             last_ai_price = float(row["price_jpy"])
                         else:
-                            append_price_log(price_jpy, state, event="WATCH")
-                            equity = float(state["cash_jpy"]) + float(state["btc_amount"]) * price_jpy
+                            append_price_log(price_jpy, state, event="WATCH", bid_price_jpy=bid_price_jpy)
+                            equity = float(state["cash_jpy"]) + float(state["btc_amount"]) * bid_price_jpy
                             logger.info(
-                                "Watch | price=%.0f JPY (diff=%+.2f%%) | cash=%.2f btc=%.8f equity=%.2f JPY",
+                                "Watch | last=%.0f bid=%.0f JPY (diff=%+.2f%%) | cash=%.2f btc=%.8f equity=%.2f JPY",
                                 price_jpy,
+                                bid_price_jpy,
                                 move_pct,
                                 float(state["cash_jpy"]),
                                 float(state["btc_amount"]),
