@@ -471,6 +471,12 @@ def main() -> int:
         max_seconds = args.duration_hours * 3600.0 if args.duration_hours > 0 else None
 
     if args.watch:
+        if not args.mock_ai and not config.GEMINI_API_KEY:
+            logger.error(
+                "GEMINI_API_KEY が設定されていません。GitHub の Repository secrets に "
+                "GEMINI_API_KEY を登録するか、ローカルの .env に設定してください。"
+            )
+            return 1
         run_watch_loop(
             logger=logger,
             watch_interval=args.watch_interval,
