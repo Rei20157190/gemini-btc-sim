@@ -293,7 +293,12 @@ def run_cycle(
     if mock_ai:
         decision, requested_action = decide_trade_mock(snapshot, state)
     else:
-        decision, requested_action = decide_trade(snapshot, state)
+        selected_model = (
+            config.GEMINI_ALERT_MODEL
+            if trigger_note.startswith("ALERT")
+            else config.GEMINI_ROUTINE_MODEL
+        )
+        decision, requested_action = decide_trade(snapshot, state, model=selected_model)
 
     log_row = execute_decision(
         state=state,

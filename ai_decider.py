@@ -229,8 +229,7 @@ def decide_trade(
     if parsed is None:
         raise AIDeciderError("Gemini API returned an empty decision.")
 
-    if used_model != candidates[0]:
-        parsed = parsed.model_copy(update={"reason": f"[{used_model}] {parsed.reason}"})
+    parsed = parsed.model_copy(update={"reason": f"[{used_model}] {parsed.reason}"})
 
     return apply_safety_guards(
         decision=parsed,

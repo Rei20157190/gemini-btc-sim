@@ -31,6 +31,8 @@ HTTP_TIMEOUT_SECONDS: int = int(os.getenv("HTTP_TIMEOUT_SECONDS", "15"))
 # Gemini API settings (never hardcode API keys)
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
+GEMINI_ROUTINE_MODEL: str = os.getenv("GEMINI_ROUTINE_MODEL", "gemini-3.5-flash-lite")
+GEMINI_ALERT_MODEL: str = os.getenv("GEMINI_ALERT_MODEL", GEMINI_MODEL)
 GEMINI_FALLBACK_MODELS: list[str] = [
     m.strip()
     for m in os.getenv(
