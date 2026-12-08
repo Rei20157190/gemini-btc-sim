@@ -55,15 +55,18 @@ jobs:
             --trigger-pct 0.3 \
             --duration-minutes "$DURATION_MIN"
 
+      - name: Update dashboard & chart
+        run: python dashboard.py
+
       - name: Commit and push updated state & logs
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state.json trades.csv price_log.csv 2>/dev/null || true
+          git add state.json trades.csv price_log.csv chart.png README.md 2>/dev/null || true
           if git diff --cached --quiet; then
             echo "No state changes to commit."
           else
-            git commit -m "chore: update watch & trade logs ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+            git commit -m "chore: update watch, trade logs & dashboard ($(date -u +'%Y-%m-%d %H:%M UTC'))"
             git pull --rebase origin main
             git push
           fi
