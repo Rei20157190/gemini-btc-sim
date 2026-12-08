@@ -2,7 +2,7 @@ name: BTC/JPY Paper Trading Simulator
 
 on:
   schedule:
-    # Run every 15 minutes; each run watches price every 30s for 13 min while trading
+    # Run every 15 minutes; each run watches price every 15s for 13 min and runs Gemini every 5 min
     - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
@@ -11,9 +11,9 @@ on:
         required: false
         default: '13'
       watch_interval:
-        description: 'Price watch interval in seconds (default: 30)'
+        description: 'Price watch interval in seconds (default: 15)'
         required: false
-        default: '30'
+        default: '15'
 
 permissions:
   contents: write
@@ -45,13 +45,14 @@ jobs:
       - name: Watch price and trade
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CANDLE_TYPE: '5min'
           DURATION_MIN: ${{ github.event.inputs.duration_minutes || '13' }}
-          WATCH_SEC: ${{ github.event.inputs.watch_interval || '30' }}
+          WATCH_SEC: ${{ github.event.inputs.watch_interval || '15' }}
         run: |
           python simulator.py --watch \
             --watch-interval "$WATCH_SEC" \
-            --interval 900 \
-            --trigger-pct 0.5 \
+            --interval 300 \
+            --trigger-pct 0.3 \
             --duration-minutes "$DURATION_MIN"
 
       - name: Commit and push updated state & logs

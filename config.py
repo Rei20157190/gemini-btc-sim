@@ -14,9 +14,9 @@ load_dotenv(BASE_DIR / ".env")
 
 # Simulation parameters
 INITIAL_BALANCE_JPY: float = float(os.getenv("INITIAL_BALANCE_JPY", "10000"))
-POLL_INTERVAL_SECONDS: int = int(os.getenv("POLL_INTERVAL_SECONDS", "900"))
-WATCH_INTERVAL_SECONDS: int = int(os.getenv("WATCH_INTERVAL_SECONDS", "30"))
-PRICE_TRIGGER_PCT: float = float(os.getenv("PRICE_TRIGGER_PCT", "0.5"))
+POLL_INTERVAL_SECONDS: int = int(os.getenv("POLL_INTERVAL_SECONDS", "300"))
+WATCH_INTERVAL_SECONDS: int = int(os.getenv("WATCH_INTERVAL_SECONDS", "15"))
+PRICE_TRIGGER_PCT: float = float(os.getenv("PRICE_TRIGGER_PCT", "0.3"))
 FEE_RATE: float = float(os.getenv("FEE_RATE", "0.001"))  # 0.1%
 MIN_TRADE_JPY: float = float(os.getenv("MIN_TRADE_JPY", "100"))
 DEFAULT_RUN_HOURS: float = float(os.getenv("DEFAULT_RUN_HOURS", "24"))
@@ -24,7 +24,7 @@ DEFAULT_RUN_HOURS: float = float(os.getenv("DEFAULT_RUN_HOURS", "24"))
 # bitbank public API settings
 BITBANK_BASE_URL: str = "https://public.bitbank.cc"
 PAIR: str = os.getenv("TRADING_PAIR", "btc_jpy")
-CANDLE_TYPE: str = os.getenv("CANDLE_TYPE", "15min")
+CANDLE_TYPE: str = os.getenv("CANDLE_TYPE", "5min")
 HTTP_TIMEOUT_SECONDS: int = int(os.getenv("HTTP_TIMEOUT_SECONDS", "15"))
 
 # Gemini API settings (never hardcode API keys)
