@@ -30,7 +30,15 @@ HTTP_TIMEOUT_SECONDS: int = int(os.getenv("HTTP_TIMEOUT_SECONDS", "15"))
 
 # Gemini API settings (never hardcode API keys)
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
+GEMINI_FALLBACK_MODELS: list[str] = [
+    m.strip()
+    for m in os.getenv(
+        "GEMINI_FALLBACK_MODELS",
+        "gemini-3.5-flash,gemini-3.5-flash-lite",
+    ).split(",")
+    if m.strip()
+]
 
 # Persistence paths
 STATE_FILE: Path = BASE_DIR / "state.json"

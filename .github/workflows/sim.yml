@@ -45,6 +45,8 @@ jobs:
       - name: Watch price and trade
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: 'gemini-4-hydrogen'
+          GEMINI_FALLBACK_MODELS: 'gemini-3.5-flash,gemini-3.5-flash-lite'
           CANDLE_TYPE: '5min'
           DURATION_MIN: ${{ github.event.inputs.duration_minutes || '13' }}
           WATCH_SEC: ${{ github.event.inputs.watch_interval || '15' }}

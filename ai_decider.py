@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Literal, Optional
 
 from google import genai
@@ -10,6 +11,20 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 import config
+
+logger = logging.getLogger("crypto_sim")
+
+FALLBACK_ERROR_MARKERS = (
+    "429",
+    "RESOURCE_EXHAUSTED",
+    "quota",
+    "rate limit",
+    "503",
+    "UNAVAILABLE",
+    "overloaded",
+    "404",
+    "NOT_FOUND",
+)
 
 
 class TradeDecision(BaseModel):
@@ -122,34 +137,77 @@ def _build_prompt(market_snapshot: dict[str, Any], portfolio_state: dict[str, An
     )
 
 
+def _should_fallback(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(marker.lower() in msg for marker in FALLBACK_ERROR_MARKERS)
+
+
+def _build_model_chain(primary: str, fallbacks: list[str] | None) -> list[str]:
+    chain: list[str] = []
+    for m in [primary, *(fallbacks or [])]:
+        if m and m not in chain:
+            chain.append(m)
+    return chain
+
+
 def decide_trade(
     market_snapshot: dict[str, Any],
     portfolio_state: dict[str, Any],
     api_key: str = config.GEMINI_API_KEY,
     model: str = config.GEMINI_MODEL,
+    fallback_models: list[str] | None = None,
 ) -> tuple[TradeDecision, str]:
-    """Call Gemini API with structured output and apply safety guards."""
+    """Call Gemini API with structured output, automatic model fallback, and safety guards."""
     if not api_key:
         raise AIDeciderError(
             "GEMINI_API_KEY が設定されていません。環境変数または .env に設定してください。"
         )
 
     prompt = _build_prompt(market_snapshot, portfolio_state)
+    candidates = _build_model_chain(
+        model,
+        config.GEMINI_FALLBACK_MODELS if fallback_models is None else fallback_models,
+    )
+    client = genai.Client(api_key=api_key)
 
-    try:
-        client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model=model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTION,
-                response_mime_type="application/json",
-                response_schema=TradeDecision,
-                temperature=0.2,
-            ),
-        )
-    except Exception as exc:
-        raise AIDeciderError(f"Gemini API request failed: {exc}") from exc
+    response = None
+    used_model = candidates[0]
+    last_exc: Exception | None = None
+
+    for idx, candidate in enumerate(candidates):
+        used_model = candidate
+        gen_config_kwargs: dict[str, Any] = {
+            "system_instruction": SYSTEM_INSTRUCTION,
+            "response_mime_type": "application/json",
+            "response_schema": TradeDecision,
+        }
+        if not candidate.startswith("gemini-4"):
+            gen_config_kwargs["temperature"] = 0.2
+
+        try:
+            response = client.models.generate_content(
+                model=candidate,
+                contents=prompt,
+                config=types.GenerateContentConfig(**gen_config_kwargs),
+            )
+            if idx > 0:
+                logger.warning("Switched Gemini model via fallback: %s -> %s", candidates[0], candidate)
+            break
+        except Exception as exc:
+            last_exc = exc
+            has_next = idx + 1 < len(candidates)
+            if has_next and _should_fallback(exc):
+                logger.warning(
+                    "Model %s failed (%s); automatically switching to %s...",
+                    candidate,
+                    str(exc)[:140],
+                    candidates[idx + 1],
+                )
+                continue
+            raise AIDeciderError(f"Gemini API request failed ({candidate}): {exc}") from exc
+
+    if response is None:
+        raise AIDeciderError(f"All Gemini models failed: {last_exc}")
 
     parsed: Optional[TradeDecision] = None
     if getattr(response, "parsed", None) is not None:
@@ -166,6 +224,9 @@ def decide_trade(
 
     if parsed is None:
         raise AIDeciderError("Gemini API returned an empty decision.")
+
+    if used_model != candidates[0]:
+        parsed = parsed.model_copy(update={"reason": f"[{used_model}] {parsed.reason}"})
 
     return apply_safety_guards(
         decision=parsed,
