@@ -70,6 +70,7 @@ def default_state() -> dict[str, Any]:
         "avg_entry_price_jpy": 0.0,
         "last_stop_loss_jpy": None,
         "last_take_profit_jpy": None,
+        "last_sell_at": None,
         "updated_at": datetime.now(JST).isoformat(),
     }
 
@@ -157,6 +158,22 @@ def execute_decision(
     fee_jpy = 0.0
 
     if executed_action == "BUY" and cash_jpy >= config.MIN_TRADE_JPY and ask_px > 0:
+        # Realistic re-entry cooldown after a recent SELL to avoid whipsaw fee bleed
+        last_sell_at = state.get("last_sell_at")
+        if last_sell_at and config.REENTRY_COOLDOWN_SECONDS > 0:
+            try:
+                elapsed_since_sell = (datetime.now(JST) - datetime.fromisoformat(str(last_sell_at))).total_seconds()
+                if elapsed_since_sell < config.REENTRY_COOLDOWN_SECONDS:
+                    executed_action = "HOLD"
+                    decision = decision.model_copy(
+                        update={
+                            "reason": f"[再エントリー待機({int(elapsed_since_sell)}s/{config.REENTRY_COOLDOWN_SECONDS}s)] {decision.reason}"
+                        }
+                    )
+            except Exception:
+                pass
+
+    if executed_action == "BUY" and cash_jpy >= config.MIN_TRADE_JPY and ask_px > 0:
         exec_price = ask_px * (1.0 + slippage_rate)
         spend_jpy = cash_jpy
         fee_jpy = spend_jpy * fee_rate
@@ -184,6 +201,7 @@ def execute_decision(
         avg_entry = 0.0
         state["last_stop_loss_jpy"] = None
         state["last_take_profit_jpy"] = None
+        state["last_sell_at"] = datetime.now(JST).isoformat()
 
     else:
         executed_action = "HOLD"

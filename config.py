@@ -14,9 +14,10 @@ load_dotenv(BASE_DIR / ".env")
 
 # Simulation parameters
 INITIAL_BALANCE_JPY: float = float(os.getenv("INITIAL_BALANCE_JPY", "50000"))
-POLL_INTERVAL_SECONDS: int = int(os.getenv("POLL_INTERVAL_SECONDS", "300"))
-WATCH_INTERVAL_SECONDS: int = int(os.getenv("WATCH_INTERVAL_SECONDS", "15"))
-PRICE_TRIGGER_PCT: float = float(os.getenv("PRICE_TRIGGER_PCT", "0.3"))
+POLL_INTERVAL_SECONDS: int = int(os.getenv("POLL_INTERVAL_SECONDS", "180"))
+WATCH_INTERVAL_SECONDS: int = int(os.getenv("WATCH_INTERVAL_SECONDS", "10"))
+PRICE_TRIGGER_PCT: float = float(os.getenv("PRICE_TRIGGER_PCT", "0.25"))
+REENTRY_COOLDOWN_SECONDS: int = int(os.getenv("REENTRY_COOLDOWN_SECONDS", "300"))
 FEE_RATE: float = float(os.getenv("FEE_RATE", "0.0012"))  # bitbank Taker 0.12%
 SLIPPAGE_RATE: float = float(os.getenv("SLIPPAGE_RATE", "0.0002"))  # 0.02% slippage
 MIN_TRADE_JPY: float = float(os.getenv("MIN_TRADE_JPY", "100"))

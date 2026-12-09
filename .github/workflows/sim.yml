@@ -5,13 +5,13 @@ on:
   workflow_dispatch:
     inputs:
       duration_minutes:
-        description: 'Watch duration in minutes (default: 13)'
+        description: 'Watch duration in minutes (default: 14)'
         required: false
-        default: '13'
+        default: '14'
       watch_interval:
-        description: 'Price watch interval in seconds (default: 15)'
+        description: 'Price watch interval in seconds (default: 10)'
         required: false
-        default: '15'
+        default: '10'
 
 permissions:
   contents: write
@@ -47,13 +47,13 @@ jobs:
           GEMINI_ALERT_MODEL: 'gemini-4-hydrogen'
           GEMINI_FALLBACK_MODELS: 'gemini-3.5-flash,gemini-3.5-flash-lite'
           CANDLE_TYPE: '5min'
-          DURATION_MIN: ${{ github.event.inputs.duration_minutes || '13' }}
-          WATCH_SEC: ${{ github.event.inputs.watch_interval || '15' }}
+          DURATION_MIN: ${{ github.event.inputs.duration_minutes || '14' }}
+          WATCH_SEC: ${{ github.event.inputs.watch_interval || '10' }}
         run: |
           python simulator.py --watch \
             --watch-interval "$WATCH_SEC" \
-            --interval 300 \
-            --trigger-pct 0.3 \
+            --interval 180 \
+            --trigger-pct 0.25 \
             --duration-minutes "$DURATION_MIN"
 
       - name: Update dashboard & chart
