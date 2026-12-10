@@ -1,9 +1,9 @@
 {
-  "cash_jpy": 0.0,
-  "btc_amount": 0.005937,
-  "avg_entry_price_jpy": 7882805.72,
-  "last_stop_loss_jpy": 7837000.0,
-  "last_take_profit_jpy": 7935000.0,
-  "last_sell_at": "2026-12-10T11:18:47.456867+09:00",
-  "updated_at": "2026-12-10T13:58:33.041158+09:00"
+  "cash_jpy": 46690.9564,
+  "btc_amount": 0.0,
+  "avg_entry_price_jpy": 0.0,
+  "last_stop_loss_jpy": null,
+  "last_take_profit_jpy": null,
+  "last_sell_at": "2026-12-10T14:07:24.309070+09:00",
+  "updated_at": "2026-12-10T14:13:44.726452+09:00"
 }
