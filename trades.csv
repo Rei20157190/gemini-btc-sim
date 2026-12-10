@@ -1,3 +1,4 @@
 timestamp,action,requested_action,price_jpy,btc_qty,fee_jpy,cash_jpy,btc_amount,total_equity_jpy,confidence,stop_loss_jpy,take_profit_jpy,reason
 2026-12-11T00:45:46.176342+09:00,HOLD,HOLD,7716427.0,0.0,0.0,50000.0,0.0,50000.0,0.9,,,[gemini-3.5-flash-lite] 1時間足がダウントレンド中のため現金ポジションを維持し、新規の買いは見送ります。
 2026-12-11T00:55:35.218897+09:00,HOLD,HOLD,7670000.0,0.0,0.0,50000.0,0.0,50000.0,0.9,,,[gemini-3.5-flash-lite] 上位足トレンドがDOWNTRENDであり、現金保有中のため買い条件を満たさない。様子見。
+2026-12-11T01:01:12.680272+09:00,HOLD,HOLD,7643712.0,0.0,0.0,50000.0,0.0,50000.0,0.9,,,[gemini-3.5-flash-lite] 上位足がダウントレンドかつ15分足も弱いため、キャッシュ保有時は買いを見送り待機します。
