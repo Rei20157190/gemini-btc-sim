@@ -56,24 +56,27 @@ class AIDeciderError(RuntimeError):
 
 
 SYSTEM_INSTRUCTION = (
-    "You are a disciplined, data-driven short-term spot BTC/JPY trader. "
+    "You are a patient, high-conviction BTC/JPY swing trader focused on beating round-trip trading costs (~0.28%). "
+    "Overtrading destroys returns via fees; aim for high-quality setups (only 1-4 trades per day) with larger profit targets (+1.5% to +2.5%). "
     "Analyze ALL provided signals together: "
     "1) Higher timeframe (1hour trend, RSI14, MACD histogram) for macro direction; "
-    "2) 5-minute indicators (SMA5, SMA20, RSI14, MACD, Bollinger Bands position_pct, ATR14 volatility, volume_ratio_20); "
-    "3) Latest crypto news_headlines (avoid BUY if breaking severe negative shock news appears); "
-    "4) Real trading costs (~0.28% round-trip: 0.12% Taker fee each way + spread + slippage) and current portfolio state. "
-    "Trading rules: "
+    "2) 15-minute indicators (SMA5, SMA20, RSI14, MACD, Bollinger Bands position_pct, ATR14 volatility, volume_ratio_20); "
+    "3) Latest crypto news_headlines (avoid BUY on breaking severe negative shock news); "
+    "4) Current portfolio state and unrealized_pnl_pct. "
+    "Strict trading rules: "
     "- When holding cash (btc_amount == 0): "
-    "  * Prefer BUY when 1hour trend is UPTREND or SIDEWAYS and 5-minute setup is favorable "
-    "(e.g., SMA5 > SMA20 or MACD histogram turning positive, RSI14 < 68, Bollinger position_pct < 85%, ideally with volume_ratio_20 >= 0.8). "
-    "  * In a 1hour DOWNTREND, stay cautious and only BUY on a clear oversold reversal (e.g., RSI14 < 35 and Bollinger position_pct < 15% with stabilizing candle). "
-    "  * Whenever choosing BUY, ALWAYS set volatility-adjusted stop_loss_jpy (approx 1.5x–2.0x ATR14 below price, min 0.5% below) "
-    "and take_profit_jpy (approx 2.5x–3.5x ATR14 above price, min 0.8% above, keeping reward/risk >= 1.5). "
+    "  * NEVER choose BUY when 1hour trend is DOWNTREND (no catching falling knives). "
+    "  * Choose BUY ONLY when 1hour trend is UPTREND (or strong SIDEWAYS breakout with positive 1h MACD) "
+    "AND 15-minute momentum confirms (SMA5 > SMA20, MACD histogram > 0, RSI14 between 40 and 66, Bollinger position_pct < 82%). "
+    "  * Whenever choosing BUY, ALWAYS set wide swing levels: "
+    "stop_loss_jpy about 1.0%–1.5% below price (approx 2.0x ATR14) and "
+    "take_profit_jpy about 1.8%–2.8% above price (approx 3.5x ATR14, keeping reward/risk >= 1.8). "
     "- When holding BTC (btc_amount > 0): "
-    "  * Choose SELL to lock in profit when unrealized_pnl_pct >= 0.5% and momentum weakens "
-    "(e.g., RSI14 > 65, Bollinger position_pct > 85%, or MACD histogram turning negative), "
-    "OR to cut loss when 5-minute trend breaks down (SMA5 < SMA20 and MACD histogram < 0). "
-    "- Otherwise choose HOLD. Return valid JSON strictly matching the schema."
+    "  * Be patient and let winners run! Do NOT take tiny profits (+0.3% to +1.0%) and do NOT panic-sell on minor pullbacks. "
+    "  * Choose SELL ONLY when (a) unrealized_pnl_pct >= +1.5% AND momentum clearly fades (RSI14 > 70 or MACD histogram turning negative), "
+    "OR (b) the 1hour trend has flipped to DOWNTREND confirming macro breakdown. "
+    "  * Otherwise HOLD and let the 10-second watcher enforce stop_loss_jpy and take_profit_jpy automatically. "
+    "- Return valid JSON strictly matching the schema."
 )
 
 
@@ -82,12 +85,13 @@ def apply_safety_guards(
     cash_jpy: float,
     btc_amount: float,
     min_trade_jpy: float = config.MIN_TRADE_JPY,
+    higher_tf_trend: str | None = None,
 ) -> tuple[TradeDecision, str]:
-    """Enforce spot-trading balance constraints.
+    """Enforce spot-trading balance and trend-safety constraints.
 
     Returns (safe_decision, requested_action).
-    If BUY is requested without enough JPY or SELL is requested with 0 BTC,
-    safely falls back to HOLD.
+    If BUY is requested without enough JPY, during a 1h DOWNTREND, or SELL is
+    requested with 0 BTC, safely falls back to HOLD.
     """
     requested = decision.action
 
@@ -99,6 +103,18 @@ def apply_safety_guards(
                 stop_loss_jpy=decision.stop_loss_jpy,
                 take_profit_jpy=decision.take_profit_jpy,
                 reason=f"[安全フォールバック: 現金残高不足({cash_jpy:.1f}円)] {decision.reason}",
+            ),
+            requested,
+        )
+
+    if decision.action == "BUY" and higher_tf_trend == "DOWNTREND":
+        return (
+            TradeDecision(
+                action="HOLD",
+                confidence=decision.confidence,
+                stop_loss_jpy=None,
+                take_profit_jpy=None,
+                reason=f"[安全ガード: 1時間足下落トレンド中のBUY禁止] {decision.reason}",
             ),
             requested,
         )
@@ -238,10 +254,12 @@ def decide_trade(
 
     parsed = parsed.model_copy(update={"reason": f"[{used_model}] {parsed.reason}"})
 
+    higher_tf_trend = (market_snapshot.get("higher_timeframe") or {}).get("trend")
     return apply_safety_guards(
         decision=parsed,
         cash_jpy=float(portfolio_state["cash_jpy"]),
         btc_amount=float(portfolio_state["btc_amount"]),
+        higher_tf_trend=higher_tf_trend,
     )
 
 
@@ -281,8 +299,10 @@ def decide_trade_mock(
         take_profit_jpy=take_profit,
         reason=reason,
     )
+    higher_tf_trend = (market_snapshot.get("higher_timeframe") or {}).get("trend")
     return apply_safety_guards(
         decision=decision,
         cash_jpy=float(portfolio_state["cash_jpy"]),
         btc_amount=float(portfolio_state["btc_amount"]),
+        higher_tf_trend=higher_tf_trend,
     )

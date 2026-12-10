@@ -70,6 +70,7 @@ def default_state() -> dict[str, Any]:
         "avg_entry_price_jpy": 0.0,
         "last_stop_loss_jpy": None,
         "last_take_profit_jpy": None,
+        "last_buy_at": None,
         "last_sell_at": None,
         "updated_at": datetime.now(JST).isoformat(),
     }
@@ -143,6 +144,7 @@ def execute_decision(
     ask_price_jpy: float | None = None,
     bid_price_jpy: float | None = None,
     slippage_rate: float = config.SLIPPAGE_RATE,
+    bypass_min_hold: bool = False,
 ) -> dict[str, Any]:
     """Execute BUY / SELL / HOLD with realistic bitbank bid/ask spread, slippage, and Taker fee."""
     cash_jpy = max(0.0, float(state["cash_jpy"]))
@@ -173,6 +175,22 @@ def execute_decision(
             except Exception:
                 pass
 
+    if executed_action == "SELL" and btc_amount > 1e-10 and bid_px > 0 and not bypass_min_hold:
+        # Prevent premature discretionary panic-sell right after buying (auto SL/TP bypasses this)
+        last_buy_at = state.get("last_buy_at")
+        if last_buy_at and config.MIN_HOLD_SECONDS > 0:
+            try:
+                elapsed_since_buy = (datetime.now(JST) - datetime.fromisoformat(str(last_buy_at))).total_seconds()
+                if elapsed_since_buy < config.MIN_HOLD_SECONDS:
+                    executed_action = "HOLD"
+                    decision = decision.model_copy(
+                        update={
+                            "reason": f"[最低保有期間中({int(elapsed_since_buy)}s/{config.MIN_HOLD_SECONDS}s)] {decision.reason}"
+                        }
+                    )
+            except Exception:
+                pass
+
     if executed_action == "BUY" and cash_jpy >= config.MIN_TRADE_JPY and ask_px > 0:
         exec_price = ask_px * (1.0 + slippage_rate)
         spend_jpy = cash_jpy
@@ -188,6 +206,7 @@ def execute_decision(
         cash_jpy = 0.0
         state["last_stop_loss_jpy"] = decision.stop_loss_jpy
         state["last_take_profit_jpy"] = decision.take_profit_jpy
+        state["last_buy_at"] = datetime.now(JST).isoformat()
 
     elif executed_action == "SELL" and btc_amount > 1e-10 and bid_px > 0:
         exec_price = bid_px * (1.0 - slippage_rate)
@@ -278,6 +297,7 @@ def check_stop_or_take_profit(
         fee_rate=config.FEE_RATE,
         bid_price_jpy=bid_px,
         slippage_rate=config.SLIPPAGE_RATE,
+        bypass_min_hold=True,
     )
     save_state(state)
     append_trade_log(log_row)
