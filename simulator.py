@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import config
-from ai_decider import TradeDecision, decide_trade_ensemble, decide_trade_mock
+from ai_decider import TradeDecision, decide_trade, decide_trade_ensemble, decide_trade_mock
 from market_data import fetch_market_snapshot, fetch_ticker
 
 JST = timezone(timedelta(hours=9))
@@ -376,7 +376,21 @@ def run_cycle(
     if mock_ai:
         decision, requested_action = decide_trade_mock(snapshot, state)
     else:
-        decision, requested_action = decide_trade_ensemble(snapshot, state)
+        is_alert = trigger_note.startswith("ALERT")
+        if is_alert:
+            decision, requested_action = decide_trade_ensemble(snapshot, state)
+        else:
+            decision, requested_action = decide_trade(
+                snapshot,
+                state,
+                model=config.GEMINI_ROUTINE_MODEL,
+            )
+            if decision.action in ("BUY", "SELL"):
+                logger.info(
+                    "Routine model proposed %s -> convening 3-AI ensemble vote...",
+                    decision.action,
+                )
+                decision, requested_action = decide_trade_ensemble(snapshot, state)
 
     log_row = execute_decision(
         state=state,
