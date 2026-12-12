@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import statistics
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Literal, Optional
 
 from google import genai
@@ -177,26 +179,21 @@ def _build_model_chain(primary: str, fallbacks: list[str] | None) -> list[str]:
     return chain
 
 
-def decide_trade(
-    market_snapshot: dict[str, Any],
-    portfolio_state: dict[str, Any],
-    api_key: str = config.GEMINI_API_KEY,
-    model: str = config.GEMINI_MODEL,
+def _short_model_name(model_name: str) -> str:
+    return model_name.replace("gemini-4-", "").replace("gemini-", "").capitalize()
+
+
+def _call_model_with_fallback(
+    client: genai.Client,
+    prompt: str,
+    model: str,
     fallback_models: list[str] | None = None,
 ) -> tuple[TradeDecision, str]:
-    """Call Gemini API with structured output, automatic model fallback, and safety guards."""
-    if not api_key:
-        raise AIDeciderError(
-            "GEMINI_API_KEY が設定されていません。環境変数または .env に設定してください。"
-        )
-
-    prompt = _build_prompt(market_snapshot, portfolio_state)
+    """Call Gemini API for a single model with automatic fallback and parsing."""
     candidates = _build_model_chain(
         model,
         config.GEMINI_FALLBACK_MODELS if fallback_models is None else fallback_models,
     )
-    client = genai.Client(api_key=api_key)
-
     response = None
     used_model = candidates[0]
     last_exc: Exception | None = None
@@ -239,10 +236,7 @@ def decide_trade(
     parsed: Optional[TradeDecision] = None
     if getattr(response, "parsed", None) is not None:
         raw_parsed = response.parsed
-        if isinstance(raw_parsed, TradeDecision):
-            parsed = raw_parsed
-        else:
-            parsed = TradeDecision.model_validate(raw_parsed)
+        parsed = raw_parsed if isinstance(raw_parsed, TradeDecision) else TradeDecision.model_validate(raw_parsed)
     elif getattr(response, "text", None):
         try:
             parsed = TradeDecision.model_validate_json(response.text)
@@ -252,11 +246,112 @@ def decide_trade(
     if parsed is None:
         raise AIDeciderError("Gemini API returned an empty decision.")
 
+    return parsed, used_model
+
+
+def decide_trade(
+    market_snapshot: dict[str, Any],
+    portfolio_state: dict[str, Any],
+    api_key: str = config.GEMINI_API_KEY,
+    model: str = config.GEMINI_MODEL,
+    fallback_models: list[str] | None = None,
+) -> tuple[TradeDecision, str]:
+    """Call Gemini API with structured output, automatic model fallback, and safety guards."""
+    if not api_key:
+        raise AIDeciderError(
+            "GEMINI_API_KEY が設定されていません。環境変数または .env に設定してください。"
+        )
+
+    prompt = _build_prompt(market_snapshot, portfolio_state)
+    client = genai.Client(api_key=api_key)
+    parsed, used_model = _call_model_with_fallback(client, prompt, model, fallback_models)
     parsed = parsed.model_copy(update={"reason": f"[{used_model}] {parsed.reason}"})
 
     higher_tf_trend = (market_snapshot.get("higher_timeframe") or {}).get("trend")
     return apply_safety_guards(
         decision=parsed,
+        cash_jpy=float(portfolio_state["cash_jpy"]),
+        btc_amount=float(portfolio_state["btc_amount"]),
+        higher_tf_trend=higher_tf_trend,
+    )
+
+
+def decide_trade_ensemble(
+    market_snapshot: dict[str, Any],
+    portfolio_state: dict[str, Any],
+    api_key: str = config.GEMINI_API_KEY,
+    models: list[str] | None = None,
+    min_votes: int = config.GEMINI_ENSEMBLE_MIN_VOTES,
+) -> tuple[TradeDecision, str]:
+    """Run multiple frontier Gemini models in parallel and decide by majority vote."""
+    if not api_key:
+        raise AIDeciderError(
+            "GEMINI_API_KEY が設定されていません。環境変数または .env に設定してください。"
+        )
+
+    voter_models = models or config.GEMINI_ENSEMBLE_MODELS
+    if len(voter_models) <= 1:
+        return decide_trade(market_snapshot, portfolio_state, api_key=api_key, model=voter_models[0])
+
+    prompt = _build_prompt(market_snapshot, portfolio_state)
+    client = genai.Client(api_key=api_key)
+
+    votes: list[tuple[str, str, TradeDecision]] = []
+    errors: list[str] = []
+
+    with ThreadPoolExecutor(max_workers=len(voter_models)) as pool:
+        futures = {
+            m: pool.submit(_call_model_with_fallback, client, prompt, m, config.GEMINI_FALLBACK_MODELS)
+            for m in voter_models
+        }
+        for m, fut in futures.items():
+            try:
+                dec, used_m = fut.result()
+                votes.append((m, used_m, dec))
+            except Exception as exc:
+                errors.append(f"{m}: {exc}")
+                logger.warning("Ensemble voter %s failed: %s", m, exc)
+
+    if not votes:
+        raise AIDeciderError(f"All ensemble voters failed: {'; '.join(errors)}")
+
+    # Count votes per action
+    action_counts = {"BUY": 0, "SELL": 0, "HOLD": 0}
+    for _, _, dec in votes:
+        action_counts[dec.action] += 1
+
+    required = min(min_votes, len(votes))
+    final_action: Literal["BUY", "SELL", "HOLD"] = "HOLD"
+    if action_counts["BUY"] >= required and action_counts["BUY"] > action_counts["SELL"]:
+        final_action = "BUY"
+    elif action_counts["SELL"] >= required and action_counts["SELL"] > action_counts["BUY"]:
+        final_action = "SELL"
+
+    matching = [dec for _, _, dec in votes if dec.action == final_action]
+    if not matching:
+        matching = [dec for _, _, dec in votes]
+
+    avg_conf = round(sum(d.confidence for d in matching) / len(matching), 3)
+    sl_vals = [d.stop_loss_jpy for d in matching if d.stop_loss_jpy is not None]
+    tp_vals = [d.take_profit_jpy for d in matching if d.take_profit_jpy is not None]
+    med_sl = round(statistics.median(sl_vals), 0) if sl_vals else None
+    med_tp = round(statistics.median(tp_vals), 0) if tp_vals else None
+
+    vote_summary = ", ".join(f"{_short_model_name(used)}:{dec.action}" for _, used, dec in votes)
+    lead_reason = max(matching, key=lambda d: d.confidence).reason
+    reason = f"[合議 {action_counts[final_action]}/{len(votes)} {final_action} ({vote_summary})] {lead_reason}"
+
+    aggregated = TradeDecision(
+        action=final_action,
+        confidence=avg_conf,
+        stop_loss_jpy=med_sl,
+        take_profit_jpy=med_tp,
+        reason=reason,
+    )
+
+    higher_tf_trend = (market_snapshot.get("higher_timeframe") or {}).get("trend")
+    return apply_safety_guards(
+        decision=aggregated,
         cash_jpy=float(portfolio_state["cash_jpy"]),
         btc_amount=float(portfolio_state["btc_amount"]),
         higher_tf_trend=higher_tf_trend,

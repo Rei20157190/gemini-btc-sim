@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import config
-from ai_decider import TradeDecision, decide_trade, decide_trade_mock
+from ai_decider import TradeDecision, decide_trade_ensemble, decide_trade_mock
 from market_data import fetch_market_snapshot, fetch_ticker
 
 JST = timezone(timedelta(hours=9))
@@ -376,34 +376,7 @@ def run_cycle(
     if mock_ai:
         decision, requested_action = decide_trade_mock(snapshot, state)
     else:
-        is_alert = trigger_note.startswith("ALERT")
-        selected_model = config.GEMINI_ALERT_MODEL if is_alert else config.GEMINI_ROUTINE_MODEL
-        decision, requested_action = decide_trade(snapshot, state, model=selected_model)
-
-        # Two-stage confirmation: escalate routine BUY/SELL proposals to premium model (gemini-4-hydrogen -> 3.6-flash)
-        if (
-            not is_alert
-            and config.ENABLE_PREMIUM_CONFIRMATION
-            and decision.action in ("BUY", "SELL")
-            and selected_model != config.GEMINI_ALERT_MODEL
-        ):
-            logger.info(
-                "Routine model proposed %s -> escalating to %s for final confirmation...",
-                decision.action,
-                config.GEMINI_ALERT_MODEL,
-            )
-            try:
-                confirmed_decision, confirmed_req = decide_trade(
-                    snapshot,
-                    state,
-                    model=config.GEMINI_ALERT_MODEL,
-                )
-                decision = confirmed_decision.model_copy(
-                    update={"reason": f"[2段階審査] {confirmed_decision.reason}"}
-                )
-                requested_action = confirmed_req
-            except Exception as exc:
-                logger.warning("Premium confirmation failed (%s); keeping routine decision.", exc)
+        decision, requested_action = decide_trade_ensemble(snapshot, state)
 
     log_row = execute_decision(
         state=state,

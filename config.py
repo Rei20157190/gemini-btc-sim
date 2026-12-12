@@ -14,9 +14,9 @@ load_dotenv(BASE_DIR / ".env")
 
 # Simulation parameters
 INITIAL_BALANCE_JPY: float = float(os.getenv("INITIAL_BALANCE_JPY", "50000"))
-POLL_INTERVAL_SECONDS: int = int(os.getenv("POLL_INTERVAL_SECONDS", "900"))
+POLL_INTERVAL_SECONDS: int = int(os.getenv("POLL_INTERVAL_SECONDS", "300"))
 WATCH_INTERVAL_SECONDS: int = int(os.getenv("WATCH_INTERVAL_SECONDS", "10"))
-PRICE_TRIGGER_PCT: float = float(os.getenv("PRICE_TRIGGER_PCT", "0.5"))
+PRICE_TRIGGER_PCT: float = float(os.getenv("PRICE_TRIGGER_PCT", "0.35"))
 REENTRY_COOLDOWN_SECONDS: int = int(os.getenv("REENTRY_COOLDOWN_SECONDS", "3600"))
 MIN_HOLD_SECONDS: int = int(os.getenv("MIN_HOLD_SECONDS", "1800"))
 TRAILING_ACTIVATE_PCT: float = float(os.getenv("TRAILING_ACTIVATE_PCT", "0.8"))
@@ -34,10 +34,16 @@ HTTP_TIMEOUT_SECONDS: int = int(os.getenv("HTTP_TIMEOUT_SECONDS", "15"))
 
 # Gemini API settings (never hardcode API keys)
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
-GEMINI_ROUTINE_MODEL: str = os.getenv("GEMINI_ROUTINE_MODEL", "gemini-3.5-flash-lite")
-GEMINI_ALERT_MODEL: str = os.getenv("GEMINI_ALERT_MODEL", GEMINI_MODEL)
-ENABLE_PREMIUM_CONFIRMATION: bool = os.getenv("ENABLE_PREMIUM_CONFIRMATION", "true").lower() == "true"
+GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-4-carbon")
+GEMINI_ENSEMBLE_MODELS: list[str] = [
+    m.strip()
+    for m in os.getenv(
+        "GEMINI_ENSEMBLE_MODELS",
+        "gemini-4-carbon,gemini-4-neon,gemini-4-hydrogen",
+    ).split(",")
+    if m.strip()
+]
+GEMINI_ENSEMBLE_MIN_VOTES: int = int(os.getenv("GEMINI_ENSEMBLE_MIN_VOTES", "2"))
 GEMINI_FALLBACK_MODELS: list[str] = [
     m.strip()
     for m in os.getenv(

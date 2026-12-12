@@ -43,9 +43,8 @@ jobs:
       - name: Watch price and trade
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_ROUTINE_MODEL: 'gemini-3.5-flash-lite'
-          GEMINI_ALERT_MODEL: 'gemini-4-hydrogen'
-          ENABLE_PREMIUM_CONFIRMATION: 'true'
+          GEMINI_ENSEMBLE_MODELS: 'gemini-4-carbon,gemini-4-neon,gemini-4-hydrogen'
+          GEMINI_ENSEMBLE_MIN_VOTES: '2'
           GEMINI_FALLBACK_MODELS: 'gemini-3.6-flash,gemini-3.5-flash,gemini-3.5-flash-lite'
           CANDLE_TYPE: '15min'
           DURATION_MIN: ${{ github.event.inputs.duration_minutes || '14' }}
@@ -53,8 +52,8 @@ jobs:
         run: |
           python simulator.py --watch \
             --watch-interval "$WATCH_SEC" \
-            --interval 900 \
-            --trigger-pct 0.5 \
+            --interval 300 \
+            --trigger-pct 0.35 \
             --duration-minutes "$DURATION_MIN"
 
       - name: Update dashboard & chart
