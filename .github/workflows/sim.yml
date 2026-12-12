@@ -45,7 +45,8 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_ROUTINE_MODEL: 'gemini-3.5-flash-lite'
           GEMINI_ALERT_MODEL: 'gemini-4-hydrogen'
-          GEMINI_FALLBACK_MODELS: 'gemini-3.5-flash,gemini-3.5-flash-lite'
+          ENABLE_PREMIUM_CONFIRMATION: 'true'
+          GEMINI_FALLBACK_MODELS: 'gemini-3.6-flash,gemini-3.5-flash,gemini-3.5-flash-lite'
           CANDLE_TYPE: '15min'
           DURATION_MIN: ${{ github.event.inputs.duration_minutes || '14' }}
           WATCH_SEC: ${{ github.event.inputs.watch_interval || '10' }}
@@ -53,7 +54,7 @@ jobs:
           python simulator.py --watch \
             --watch-interval "$WATCH_SEC" \
             --interval 900 \
-            --trigger-pct 0.6 \
+            --trigger-pct 0.5 \
             --duration-minutes "$DURATION_MIN"
 
       - name: Update dashboard & chart

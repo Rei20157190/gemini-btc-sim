@@ -16,9 +16,11 @@ load_dotenv(BASE_DIR / ".env")
 INITIAL_BALANCE_JPY: float = float(os.getenv("INITIAL_BALANCE_JPY", "50000"))
 POLL_INTERVAL_SECONDS: int = int(os.getenv("POLL_INTERVAL_SECONDS", "900"))
 WATCH_INTERVAL_SECONDS: int = int(os.getenv("WATCH_INTERVAL_SECONDS", "10"))
-PRICE_TRIGGER_PCT: float = float(os.getenv("PRICE_TRIGGER_PCT", "0.6"))
+PRICE_TRIGGER_PCT: float = float(os.getenv("PRICE_TRIGGER_PCT", "0.5"))
 REENTRY_COOLDOWN_SECONDS: int = int(os.getenv("REENTRY_COOLDOWN_SECONDS", "3600"))
 MIN_HOLD_SECONDS: int = int(os.getenv("MIN_HOLD_SECONDS", "1800"))
+TRAILING_ACTIVATE_PCT: float = float(os.getenv("TRAILING_ACTIVATE_PCT", "0.8"))
+TRAILING_STOP_PCT: float = float(os.getenv("TRAILING_STOP_PCT", "0.6"))
 FEE_RATE: float = float(os.getenv("FEE_RATE", "0.0012"))  # bitbank Taker 0.12%
 SLIPPAGE_RATE: float = float(os.getenv("SLIPPAGE_RATE", "0.0002"))  # 0.02% slippage
 MIN_TRADE_JPY: float = float(os.getenv("MIN_TRADE_JPY", "100"))
@@ -35,11 +37,12 @@ GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
 GEMINI_ROUTINE_MODEL: str = os.getenv("GEMINI_ROUTINE_MODEL", "gemini-3.5-flash-lite")
 GEMINI_ALERT_MODEL: str = os.getenv("GEMINI_ALERT_MODEL", GEMINI_MODEL)
+ENABLE_PREMIUM_CONFIRMATION: bool = os.getenv("ENABLE_PREMIUM_CONFIRMATION", "true").lower() == "true"
 GEMINI_FALLBACK_MODELS: list[str] = [
     m.strip()
     for m in os.getenv(
         "GEMINI_FALLBACK_MODELS",
-        "gemini-3.5-flash,gemini-3.5-flash-lite",
+        "gemini-3.6-flash,gemini-3.5-flash,gemini-3.5-flash-lite",
     ).split(",")
     if m.strip()
 ]

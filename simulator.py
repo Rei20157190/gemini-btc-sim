@@ -70,6 +70,7 @@ def default_state() -> dict[str, Any]:
         "avg_entry_price_jpy": 0.0,
         "last_stop_loss_jpy": None,
         "last_take_profit_jpy": None,
+        "peak_bid_jpy": None,
         "last_buy_at": None,
         "last_sell_at": None,
         "updated_at": datetime.now(JST).isoformat(),
@@ -206,6 +207,7 @@ def execute_decision(
         cash_jpy = 0.0
         state["last_stop_loss_jpy"] = decision.stop_loss_jpy
         state["last_take_profit_jpy"] = decision.take_profit_jpy
+        state["peak_bid_jpy"] = round(bid_px, 2)
         state["last_buy_at"] = datetime.now(JST).isoformat()
 
     elif executed_action == "SELL" and btc_amount > 1e-10 and bid_px > 0:
@@ -220,6 +222,7 @@ def execute_decision(
         avg_entry = 0.0
         state["last_stop_loss_jpy"] = None
         state["last_take_profit_jpy"] = None
+        state["peak_bid_jpy"] = None
         state["last_sell_at"] = datetime.now(JST).isoformat()
 
     else:
@@ -255,18 +258,60 @@ def execute_decision(
     }
 
 
+def update_trailing_stop(
+    state: dict[str, Any],
+    bid_px: float,
+    logger: logging.Logger,
+) -> bool:
+    """Ratchet stop_loss_jpy upward once unrealized profit exceeds TRAILING_ACTIVATE_PCT."""
+    btc_amount = float(state.get("btc_amount", 0.0))
+    avg_entry = float(state.get("avg_entry_price_jpy", 0.0))
+    if btc_amount <= 1e-10 or avg_entry <= 0 or bid_px <= 0:
+        return False
+
+    prev_peak = float(state.get("peak_bid_jpy") or 0.0)
+    peak_bid = max(prev_peak, bid_px)
+    state_changed = peak_bid > prev_peak
+    if state_changed:
+        state["peak_bid_jpy"] = round(peak_bid, 2)
+
+    gain_pct = ((peak_bid - avg_entry) / avg_entry) * 100.0
+    if gain_pct >= config.TRAILING_ACTIVATE_PCT:
+        # Guarantee stop-loss is above breakeven + round-trip fees (+0.30%), trailing peak by TRAILING_STOP_PCT
+        floor_sl = avg_entry * 1.003
+        trail_sl = peak_bid * (1.0 - config.TRAILING_STOP_PCT / 100.0)
+        candidate_sl = round(max(floor_sl, trail_sl), 0)
+        current_sl = state.get("last_stop_loss_jpy")
+        if current_sl is None or candidate_sl > float(current_sl):
+            state["last_stop_loss_jpy"] = candidate_sl
+            save_state(state)
+            logger.info(
+                "Trailing SL raised | peak=%.0f (+%.2f%%) -> new SL=%.0f JPY (entry=%.0f)",
+                peak_bid,
+                gain_pct,
+                candidate_sl,
+                avg_entry,
+            )
+            return True
+
+    if state_changed:
+        save_state(state)
+    return False
+
+
 def check_stop_or_take_profit(
     state: dict[str, Any],
     price_jpy: float,
     logger: logging.Logger,
     bid_price_jpy: float | None = None,
 ) -> dict[str, Any] | None:
-    """Immediately execute SELL if real-time bid price hits stop-loss or take-profit."""
+    """Update trailing stop and immediately execute SELL if bid price hits SL or TP."""
     btc_amount = float(state.get("btc_amount", 0.0))
     if btc_amount <= 1e-10:
         return None
 
     bid_px = bid_price_jpy if (bid_price_jpy is not None and bid_price_jpy > 0) else price_jpy
+    update_trailing_stop(state, bid_px, logger)
     stop_loss = state.get("last_stop_loss_jpy")
     take_profit = state.get("last_take_profit_jpy")
 
@@ -331,12 +376,34 @@ def run_cycle(
     if mock_ai:
         decision, requested_action = decide_trade_mock(snapshot, state)
     else:
-        selected_model = (
-            config.GEMINI_ALERT_MODEL
-            if trigger_note.startswith("ALERT")
-            else config.GEMINI_ROUTINE_MODEL
-        )
+        is_alert = trigger_note.startswith("ALERT")
+        selected_model = config.GEMINI_ALERT_MODEL if is_alert else config.GEMINI_ROUTINE_MODEL
         decision, requested_action = decide_trade(snapshot, state, model=selected_model)
+
+        # Two-stage confirmation: escalate routine BUY/SELL proposals to premium model (gemini-4-hydrogen -> 3.6-flash)
+        if (
+            not is_alert
+            and config.ENABLE_PREMIUM_CONFIRMATION
+            and decision.action in ("BUY", "SELL")
+            and selected_model != config.GEMINI_ALERT_MODEL
+        ):
+            logger.info(
+                "Routine model proposed %s -> escalating to %s for final confirmation...",
+                decision.action,
+                config.GEMINI_ALERT_MODEL,
+            )
+            try:
+                confirmed_decision, confirmed_req = decide_trade(
+                    snapshot,
+                    state,
+                    model=config.GEMINI_ALERT_MODEL,
+                )
+                decision = confirmed_decision.model_copy(
+                    update={"reason": f"[2段階審査] {confirmed_decision.reason}"}
+                )
+                requested_action = confirmed_req
+            except Exception as exc:
+                logger.warning("Premium confirmation failed (%s); keeping routine decision.", exc)
 
     log_row = execute_decision(
         state=state,
